@@ -49,7 +49,8 @@ npm run check
 | `npm start` | Local server. |
 | `npm run sync` | Sync from the last saved position, with `SYNC_OVERLAP_MINUTES` of overlap. |
 | `npm run sync -- auto` | First run reads `SYNC_LOOKBACK_DAYS` when `SYNC_ON_START=true`. Later runs read the previous UTC day. |
-| `npm run sync -- 2026-11-17` | Re-read one UTC day. |
+| `npm run sync -- 2026-11-17` | Re-read one UTC day. Leads with an email address that have not been welcomed yet get the welcome email for their Page. |
+| `npm run welcome` | Send welcome emails already waiting in the database, without pulling new leads. |
 | `npm run export:csv -- 2026-11-17` | Write that day's leads to `data/exports`. |
 | `npm run import:csv -- file.csv` | Load a CSV export into the database. |
 | `npm test` | Run the sync tests. |
@@ -77,8 +78,12 @@ Add these repository secrets before the workflow can succeed:
 - `DATABASE_URL` (`mysql://...`)
 - `SYNC_ON_START`, `SYNC_LOOKBACK_DAYS`
 - `META_GRAPH_VERSION`, `META_FORM_IDS`, `META_CAMPAIGN_FILTER`, and `META_FORM_FILTER` when you use them
+- `SUNCITY_SMTP_HOST`, `SUNCITY_SMTP_PORT`, `SUNCITY_SMTP_USER`, `SUNCITY_SMTP_PASSWORD`, `SUNCITY_SMTP_FROM`, and `SUNCITY_SMTP_FROM_NAME`
+- `MI_SMTP_HOST`, `MI_SMTP_PORT`, `MI_SMTP_USER`, `MI_SMTP_PASSWORD`, `MI_SMTP_FROM`, and `MI_SMTP_FROM_NAME`
 
 The MySQL host must allow connections from GitHub-hosted runners. Those runners do not keep a fixed IP address.
+
+After the leads are saved, the same run sends the initial welcome email to every stored address that has not received one. A lead from the Suncity Dental Care Page gets the Suncity email. A lead from the Mi Dental Care Page gets the Mi Dental Care email. The same address is only welcomed once for each clinic. Suncity leads are sent from the Suncity mailbox, and Mi Dental leads from the Mi Dental mailbox. Each mailbox needs its own host, user, from address, and password.
 
 ## What stays out of git
 

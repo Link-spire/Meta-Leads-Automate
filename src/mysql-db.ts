@@ -3,6 +3,8 @@ import { MysqlConfig } from "./config";
 import { Settings } from "./config";
 import { LOOKBACK_CURSOR, SyncTotals, StoredCursor } from "./db";
 import { broadcastLead, formatDate, LeadRecord, parseDate } from "./normalize";
+import { EmailAccount, WelcomeLead, WelcomeWrite } from "./welcome-email";
+import { WELCOME_SCHEMA } from "./welcome-template";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS sync_cursors (
@@ -50,6 +52,7 @@ export class MysqlLeadDatabase {
     for (const statement of SCHEMA.split(";").map((part) => part.trim()).filter(Boolean)) {
       await pool.query(statement);
     }
+    await pool.query(WELCOME_SCHEMA);
     await database.requireUniqueLeadId();
     return database;
   }
@@ -268,6 +271,104 @@ export class MysqlLeadDatabase {
     );
   }
 
+  async listPendingWelcomeLeads(): Promise<WelcomeLead[]> {
+    const cutoff = formatDate(new Date(Date.now() - 30 * 60 * 1000));
+    const [rows] = await this.query<SqlRow[]>(
+      `SELECT meta_lead_id, email, full_name, page_id, page_name
+       FROM leads
+       WHERE email IS NOT NULL AND TRIM(email) <> ''
+         AND NOT EXISTS (
+           SELECT 1 FROM welcome_emails w
+           WHERE w.lead_id = leads.meta_lead_id
+             AND (
+               w.status = 'sent'
+               OR (w.status = 'skipped' AND lower(trim(w.email)) = lower(trim(leads.email)))
+               OR (w.status = 'sending' AND w.updated_at >= ?)
+             )
+         )
+       ORDER BY lead_date, meta_lead_id`,
+      [cutoff],
+    );
+    return rows.map((row) => ({
+      id: String(row.meta_lead_id),
+      email: String(row.email ?? "").trim(),
+      fullName: row.full_name ? String(row.full_name) : null,
+      pageId: row.page_id ? String(row.page_id) : null,
+      pageName: row.page_name ? String(row.page_name) : null,
+    }));
+  }
+
+  async claimWelcomeLead(lead: WelcomeLead, clinic: string): Promise<boolean> {
+    const now = formatDate(new Date());
+    const cutoff = formatDate(new Date(Date.now() - 30 * 60 * 1000));
+    const [updated] = await this.query<ResultSetHeader>(
+      `UPDATE welcome_emails
+       SET email = ?, clinic = ?, status = 'sending', updated_at = ?
+       WHERE lead_id = ?
+         AND (status IN ('failed', 'skipped') OR (status = 'sending' AND updated_at < ?))`,
+      [lead.email, clinic, now, lead.id, cutoff],
+    );
+    if (updated.affectedRows > 0) return true;
+    try {
+      await this.query(
+        `INSERT INTO welcome_emails (lead_id, email, clinic, status, attempts, error, sent_at, updated_at)
+         VALUES (?, ?, ?, 'sending', 0, NULL, NULL, ?)`,
+        [lead.id, lead.email, clinic, now],
+      );
+      return true;
+    } catch (error) {
+      if (isDuplicate(error)) return false;
+      throw error;
+    }
+  }
+
+  async saveWelcomeResult(input: WelcomeWrite): Promise<void> {
+    const now = formatDate(new Date());
+    const sentAt = input.status === "sent" ? now : null;
+    const attempts = input.status === "failed" ? 1 : 0;
+    await this.query(
+      `INSERT INTO welcome_emails (lead_id, email, clinic, status, attempts, error, sent_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE
+         email = VALUES(email),
+         clinic = VALUES(clinic),
+         status = IF(VALUES(status) = 'failed' AND attempts + 1 >= 5, 'skipped', VALUES(status)),
+         attempts = IF(VALUES(status) = 'failed', attempts + 1, attempts),
+         error = VALUES(error),
+         sent_at = COALESCE(VALUES(sent_at), sent_at),
+         updated_at = VALUES(updated_at)`,
+      [input.leadId, input.email, input.clinic, input.status, attempts, input.error, sentAt, now],
+    );
+  }
+
+  async loadEmailAccount(): Promise<EmailAccount | null> {
+    try {
+      const [rows] = await this.query<SqlRow[]>(
+        `SELECT sender_name, email_address, smtp_host, smtp_port, smtp_user, smtp_pass
+         FROM email_accounts
+         WHERE smtp_host IS NOT NULL AND smtp_host <> ''
+           AND smtp_user IS NOT NULL AND smtp_user <> ''
+           AND smtp_pass IS NOT NULL AND smtp_pass <> ''
+         ORDER BY id DESC
+         LIMIT 1`,
+      );
+      const row = rows[0];
+      if (!row) return null;
+      const port = Number(row.smtp_port);
+      return {
+        senderName: String(row.sender_name ?? row.email_address ?? row.smtp_user),
+        emailAddress: String(row.email_address ?? row.smtp_user),
+        smtpHost: String(row.smtp_host),
+        smtpPort: Number.isFinite(port) && port > 0 ? port : 465,
+        smtpUser: String(row.smtp_user),
+        smtpPass: String(row.smtp_pass),
+      };
+    } catch (error) {
+      console.warn(`SMTP account was not loaded: ${error instanceof Error ? error.message : error}`);
+      return null;
+    }
+  }
+
   async status(settings: Settings): Promise<Record<string, unknown>> {
     const [runs] = await this.query<SqlRow[]>("SELECT * FROM sync_runs ORDER BY id DESC LIMIT 5");
     const [cursors] = await this.query<SqlRow[]>("SELECT * FROM sync_cursors WHERE form_id != ? ORDER BY form_name", [
@@ -313,6 +414,10 @@ function cursorJson(cursor: SqlRow) {
     last_saved: cursor.last_saved,
     last_error: cursor.last_error,
   };
+}
+
+function isDuplicate(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "code" in error && (error as { code?: string }).code === "ER_DUP_ENTRY";
 }
 
 function iso(value: unknown): string | null {

@@ -3,6 +3,8 @@ name: Daily lead sync
 # 00:05 UTC is 05:05 in Pakistan. SYNC_ON_START=true reads SYNC_LOOKBACK_DAYS once (default 90).
 # After that, and when SYNC_ON_START=false, the run reads the whole previous UTC day:
 # midnight on 24 Nov reads 23 Nov, and midnight on 25 Nov reads 24 Nov.
+# Saved leads that have not received a welcome email get one. Suncity pages get the
+# Suncity template and Mi Dental Care pages get the Mi Dental Care template.
 # Pass a UTC day to re-read that one day. Scheduled runs happen from the default branch.
 on:
   schedule:
@@ -49,6 +51,18 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           SYNC_ON_START: ${{ secrets.SYNC_ON_START }}
           SYNC_LOOKBACK_DAYS: ${{ secrets.SYNC_LOOKBACK_DAYS }}
+          SUNCITY_SMTP_HOST: ${{ secrets.SUNCITY_SMTP_HOST }}
+          SUNCITY_SMTP_PORT: ${{ secrets.SUNCITY_SMTP_PORT }}
+          SUNCITY_SMTP_USER: ${{ secrets.SUNCITY_SMTP_USER }}
+          SUNCITY_SMTP_PASSWORD: ${{ secrets.SUNCITY_SMTP_PASSWORD }}
+          SUNCITY_SMTP_FROM: ${{ secrets.SUNCITY_SMTP_FROM }}
+          SUNCITY_SMTP_FROM_NAME: ${{ secrets.SUNCITY_SMTP_FROM_NAME }}
+          MI_SMTP_HOST: ${{ secrets.MI_SMTP_HOST }}
+          MI_SMTP_PORT: ${{ secrets.MI_SMTP_PORT }}
+          MI_SMTP_USER: ${{ secrets.MI_SMTP_USER }}
+          MI_SMTP_PASSWORD: ${{ secrets.MI_SMTP_PASSWORD }}
+          MI_SMTP_FROM: ${{ secrets.MI_SMTP_FROM }}
+          MI_SMTP_FROM_NAME: ${{ secrets.MI_SMTP_FROM_NAME }}
         run: |
           set -euo pipefail
           if [ -z "${DATABASE_URL}" ]; then

@@ -7,6 +7,7 @@ import { importCsvFiles } from "./importer";
 import { MetaClient } from "./meta";
 import { autoSyncWindow, leadFromApi, utcDayWindow } from "./normalize";
 import { realClient, runSyncLocked } from "./sync";
+import { dailyJobExitCode, deliverPendingWelcomeEmails, WelcomeRunResult } from "./welcome-email";
 
 async function main() {
   const [command, ...args] = process.argv.slice(2);
@@ -59,10 +60,23 @@ async function main() {
       }
       const result = await runSyncLocked(settings, database, realClient(settings), window ?? undefined);
       if (backfill && result.status === "ok") await database.markLookback();
-      console.log(JSON.stringify(result));
-      process.exitCode = result.status === "ok" || result.status === "busy" ? 0 : 1;
+      const welcome = result.status === "busy" ? null : await welcomeAfterSync(database);
+      console.log(JSON.stringify(welcome ? { ...result, welcome_emails: welcome } : result));
+      process.exitCode = dailyJobExitCode(result.status, welcome?.error);
     } finally {
       database.close();
+    }
+    return;
+  }
+
+  if (command === "welcome") {
+    const database = await openDatabase(settings);
+    try {
+      const welcome = await deliverPendingWelcomeEmails(database);
+      console.log(JSON.stringify(welcome));
+      process.exitCode = welcome.error ? 1 : 0;
+    } finally {
+      await database.close();
     }
     return;
   }
@@ -171,8 +185,24 @@ async function main() {
     return;
   }
 
-  console.error("Commands: serve, sync, import-csv, check, export-csv");
+  console.error("Commands: serve, sync, welcome, import-csv, check, export-csv");
   process.exitCode = 2;
+}
+
+async function welcomeAfterSync(database: Awaited<ReturnType<typeof openDatabase>>): Promise<WelcomeRunResult> {
+  try {
+    return await deliverPendingWelcomeEmails(database);
+  } catch (error) {
+    return {
+      pending: 0,
+      sent: 0,
+      already: 0,
+      skipped: 0,
+      failed: 0,
+      unresolved: 0,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
 }
 
 async function openDatabase(settings: ReturnType<typeof loadSettings>) {

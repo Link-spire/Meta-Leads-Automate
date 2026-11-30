@@ -2,6 +2,7 @@ import { Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy } from "@ne
 import { MISSING_CREDENTIALS, Settings } from "./config";
 import { LeadDatabase } from "./db";
 import { realClient, runSyncLocked } from "./sync";
+import { deliverPendingWelcomeEmails } from "./welcome-email";
 
 @Injectable()
 export class SyncService implements OnApplicationBootstrap, OnModuleDestroy {
@@ -33,6 +34,18 @@ export class SyncService implements OnApplicationBootstrap, OnModuleDestroy {
     return runSyncLocked(this.settings, this.database, realClient(this.settings));
   }
 
+  private async sendWelcomeEmails() {
+    try {
+      const welcome = await deliverPendingWelcomeEmails(this.database);
+      this.logger.log(
+        `Welcome emails: sent=${welcome.sent} already=${welcome.already} skipped=${welcome.skipped} failed=${welcome.failed} unresolved=${welcome.unresolved}`,
+      );
+      if (welcome.error) this.logger.error(welcome.error);
+    } catch (error) {
+      this.logger.error(error instanceof Error ? error.message : String(error));
+    }
+  }
+
   private async safeRun() {
     try {
       const result = await this.run();
@@ -40,6 +53,7 @@ export class SyncService implements OnApplicationBootstrap, OnModuleDestroy {
         `Sync ${result.status}: forms=${result.forms_checked} fetched=${result.leads_fetched} saved=${result.leads_saved}`,
       );
       if (result.error) this.logger.error(result.error);
+      if (result.status !== "busy") await this.sendWelcomeEmails();
     } catch (error) {
       this.logger.error(error instanceof Error ? error.message : String(error));
     }

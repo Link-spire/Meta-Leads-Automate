@@ -1,6 +1,8 @@
 import { DatabaseSync } from "node:sqlite";
 import { Settings } from "./config";
 import { formatDate, LeadRecord, parseDate } from "./normalize";
+import { EmailAccount, WelcomeLead, WelcomeWrite } from "./welcome-email";
+import { WELCOME_SCHEMA } from "./welcome-template";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS leads (
@@ -24,6 +26,8 @@ CREATE TABLE IF NOT EXISTS leads (
   lead_status VARCHAR(64),
   answers JSON NOT NULL,
   source VARCHAR(16) NOT NULL,
+  page_id VARCHAR(64),
+  page_name TEXT,
   first_seen_at DATETIME NOT NULL,
   updated_at DATETIME NOT NULL,
   PRIMARY KEY (id)
@@ -87,6 +91,9 @@ export class LeadDatabase {
     const db = new DatabaseSync(path);
     db.exec("PRAGMA foreign_keys = ON");
     db.exec(SCHEMA);
+    ensureColumn(db, "leads", "page_id", "VARCHAR(64)");
+    ensureColumn(db, "leads", "page_name", "TEXT");
+    db.exec(WELCOME_SCHEMA);
     return new LeadDatabase(db);
   }
 
@@ -141,6 +148,8 @@ export class LeadDatabase {
       lead_status: row.leadStatus,
       answers,
       source: row.source,
+      page_id: row.pageId ?? null,
+      page_name: row.pageName ?? null,
       first_seen_at: current?.first_seen_at ?? now,
       updated_at: now,
     };
@@ -324,6 +333,81 @@ export class LeadDatabase {
       .run(status, formatDate(new Date()), totals.forms_checked, totals.leads_fetched, totals.leads_saved, error, id);
   }
 
+  listPendingWelcomeLeads(): WelcomeLead[] {
+    const cutoff = formatDate(new Date(Date.now() - 30 * 60 * 1000));
+    const rows = this.db
+      .prepare(
+        `SELECT id, email, full_name, page_id, page_name
+         FROM leads
+         WHERE email IS NOT NULL AND TRIM(email) <> ''
+           AND NOT EXISTS (
+             SELECT 1 FROM welcome_emails w
+             WHERE w.lead_id = leads.id
+               AND (
+                 w.status = 'sent'
+                 OR (w.status = 'skipped' AND lower(trim(w.email)) = lower(trim(leads.email)))
+                 OR (w.status = 'sending' AND w.updated_at >= ?)
+               )
+           )
+         ORDER BY created_time, id`,
+      )
+      .all(cutoff) as LeadRow[];
+    return rows.map(welcomeLead);
+  }
+
+  claimWelcomeLead(lead: WelcomeLead, clinic: string): boolean {
+    const now = formatDate(new Date());
+    const cutoff = formatDate(new Date(Date.now() - 30 * 60 * 1000));
+    const updated = this.db
+      .prepare(
+        `UPDATE welcome_emails
+         SET email = ?, clinic = ?, status = 'sending', updated_at = ?
+         WHERE lead_id = ?
+           AND (status IN ('failed', 'skipped') OR (status = 'sending' AND updated_at < ?))`,
+      )
+      .run(lead.email, clinic, now, lead.id, cutoff);
+    if (Number(updated.changes) > 0) return true;
+    try {
+      this.db
+        .prepare(
+          `INSERT INTO welcome_emails (lead_id, email, clinic, status, attempts, error, sent_at, updated_at)
+           VALUES (?, ?, ?, 'sending', 0, NULL, NULL, ?)`,
+        )
+        .run(lead.id, lead.email, clinic, now);
+      return true;
+    } catch (error) {
+      if (isUniqueConstraint(error)) return false;
+      throw error;
+    }
+  }
+
+  saveWelcomeResult(input: WelcomeWrite): void {
+    const now = formatDate(new Date());
+    const sentAt = input.status === "sent" ? now : null;
+    const attempts = input.status === "failed" ? 1 : 0;
+    this.db
+      .prepare(
+        `INSERT INTO welcome_emails (lead_id, email, clinic, status, attempts, error, sent_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(lead_id) DO UPDATE SET
+           email = excluded.email,
+           clinic = excluded.clinic,
+           attempts = CASE WHEN excluded.status = 'failed' THEN welcome_emails.attempts + 1 ELSE welcome_emails.attempts END,
+           status = CASE
+             WHEN excluded.status = 'failed' AND welcome_emails.attempts + 1 >= 5 THEN 'skipped'
+             ELSE excluded.status
+           END,
+           error = excluded.error,
+           sent_at = COALESCE(excluded.sent_at, welcome_emails.sent_at),
+           updated_at = excluded.updated_at`,
+      )
+      .run(input.leadId, input.email, input.clinic, input.status, attempts, input.error, sentAt, now);
+  }
+
+  loadEmailAccount(): EmailAccount | null {
+    return null;
+  }
+
   status(settings: Settings): Record<string, unknown> {
     const runs = this.db.prepare("SELECT * FROM sync_runs ORDER BY id DESC LIMIT 5").all() as LeadRow[];
     const cursors = this.db
@@ -363,6 +447,25 @@ function cursorJson(cursor: LeadRow) {
     last_saved: cursor.last_saved,
     last_error: cursor.last_error,
   };
+}
+
+function welcomeLead(row: LeadRow): WelcomeLead {
+  return {
+    id: String(row.id),
+    email: String(row.email ?? "").trim(),
+    fullName: row.full_name ? String(row.full_name) : null,
+    pageId: row.page_id ? String(row.page_id) : null,
+    pageName: row.page_name ? String(row.page_name) : null,
+  };
+}
+
+function ensureColumn(db: DatabaseSync, table: string, column: string, definition: string) {
+  const info = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  if (!info.some((row) => row.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+}
+
+function isUniqueConstraint(error: unknown): boolean {
+  return error instanceof Error && error.message.includes("UNIQUE constraint failed");
 }
 
 function iso(value: unknown): string | null {
