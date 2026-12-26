@@ -105,6 +105,51 @@ export function clinicForLead(pageId: string | null | undefined, pageName: strin
   return null;
 }
 
+/** Same welcome copy as the email, written for an approved WhatsApp template. */
+export function whatsappWelcomeText(clinic: ClinicTemplate): string {
+  return [
+    "Your Smile. Our Priority.",
+    `Welcome to ${clinic.name}`,
+    "",
+    "Hello!",
+    "",
+    "Thank you for reaching out to us through Facebook. We're excited to hear from you!",
+    `At ${clinic.name}, our friendly team is here to help you and your family achieve a healthy, beautiful smile.`,
+    "",
+    "Our Dental Services",
+    ...SERVICES.map((service) => `- ${service}`),
+    "",
+    "Give us a call or simply reply to this message. Our friendly team will be happy to answer your questions and help you book an appointment.",
+    "",
+    `CALL US TODAY ${clinic.phone}`,
+    "",
+    "We look forward to welcoming you and your family!",
+    "Warm regards,",
+    `${clinic.name} Team`,
+    "",
+    "VISIT OUR OFFICE",
+    clinic.address,
+    `Office Hours: ${clinic.hours}`,
+    `${clinic.phone} | ${clinic.websiteHref}`,
+    "New Patients Welcome",
+  ].join("\n");
+}
+
+export const WHATSAPP_SCHEMA = `
+CREATE TABLE IF NOT EXISTS welcome_whatsapp (
+  lead_id VARCHAR(64) NOT NULL,
+  phone VARCHAR(32) NOT NULL,
+  clinic VARCHAR(32) NOT NULL,
+  status VARCHAR(16) NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  wamid VARCHAR(128),
+  delivery_status VARCHAR(16),
+  error TEXT,
+  sent_at DATETIME,
+  updated_at DATETIME NOT NULL,
+  PRIMARY KEY (lead_id)
+)`;
+
 export function logoFile(clinic: ClinicTemplate): string | null {
   const path = join(ROOT, "assets", "email", clinic.logoFile);
   return existsSync(path) ? path : null;

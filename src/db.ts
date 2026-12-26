@@ -2,7 +2,8 @@ import { DatabaseSync } from "node:sqlite";
 import { Settings } from "./config";
 import { formatDate, LeadRecord, parseDate } from "./normalize";
 import { EmailAccount, WelcomeLead, WelcomeWrite } from "./welcome-email";
-import { WELCOME_SCHEMA } from "./welcome-template";
+import { WhatsAppLead, WhatsAppWrite } from "./whatsapp";
+import { WELCOME_SCHEMA, WHATSAPP_SCHEMA } from "./welcome-template";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS leads (
@@ -94,6 +95,7 @@ export class LeadDatabase {
     ensureColumn(db, "leads", "page_id", "VARCHAR(64)");
     ensureColumn(db, "leads", "page_name", "TEXT");
     db.exec(WELCOME_SCHEMA);
+    db.exec(WHATSAPP_SCHEMA);
     return new LeadDatabase(db);
   }
 
@@ -408,6 +410,84 @@ export class LeadDatabase {
     return null;
   }
 
+  listPendingWelcomeWhatsApp(): WhatsAppLead[] {
+    const cutoff = formatDate(new Date(Date.now() - 30 * 60 * 1000));
+    const rows = this.db
+      .prepare(
+        `SELECT id, phone_number, full_name, page_id, page_name
+         FROM leads
+         WHERE phone_number IS NOT NULL AND TRIM(phone_number) <> ''
+           AND NOT EXISTS (
+             SELECT 1 FROM welcome_whatsapp w
+             WHERE w.lead_id = leads.id
+               AND (
+                 w.status = 'sent'
+                 OR (w.status = 'skipped' AND lower(trim(w.phone)) = lower(trim(leads.phone_number)))
+                 OR (w.status = 'sending' AND w.updated_at >= ?)
+               )
+           )
+         ORDER BY created_time, id`,
+      )
+      .all(cutoff) as LeadRow[];
+    return rows.map(whatsappLead);
+  }
+
+  claimWelcomeWhatsApp(lead: WhatsAppLead, clinic: string): boolean {
+    const now = formatDate(new Date());
+    const cutoff = formatDate(new Date(Date.now() - 30 * 60 * 1000));
+    const updated = this.db
+      .prepare(
+        `UPDATE welcome_whatsapp
+         SET phone = ?, clinic = ?, status = 'sending', updated_at = ?
+         WHERE lead_id = ?
+           AND (status IN ('failed', 'skipped') OR (status = 'sending' AND updated_at < ?))`,
+      )
+      .run(lead.phone, clinic, now, lead.id, cutoff);
+    if (Number(updated.changes) > 0) return true;
+    try {
+      this.db
+        .prepare(
+          `INSERT INTO welcome_whatsapp (lead_id, phone, clinic, status, attempts, wamid, delivery_status, error, sent_at, updated_at)
+           VALUES (?, ?, ?, 'sending', 0, NULL, NULL, NULL, NULL, ?)`,
+        )
+        .run(lead.id, lead.phone, clinic, now);
+      return true;
+    } catch (error) {
+      if (isUniqueConstraint(error)) return false;
+      throw error;
+    }
+  }
+
+  saveWelcomeWhatsApp(input: WhatsAppWrite): void {
+    const now = formatDate(new Date());
+    const sentAt = input.status === "sent" ? now : null;
+    const attempts = input.status === "failed" ? 1 : 0;
+    this.db
+      .prepare(
+        `INSERT INTO welcome_whatsapp (lead_id, phone, clinic, status, attempts, wamid, delivery_status, error, sent_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)
+         ON CONFLICT(lead_id) DO UPDATE SET
+           phone = excluded.phone,
+           clinic = excluded.clinic,
+           attempts = CASE WHEN excluded.status = 'failed' THEN welcome_whatsapp.attempts + 1 ELSE welcome_whatsapp.attempts END,
+           status = CASE
+             WHEN excluded.status = 'failed' AND welcome_whatsapp.attempts + 1 >= 5 THEN 'skipped'
+             ELSE excluded.status
+           END,
+           wamid = COALESCE(excluded.wamid, welcome_whatsapp.wamid),
+           error = excluded.error,
+           sent_at = COALESCE(excluded.sent_at, welcome_whatsapp.sent_at),
+           updated_at = excluded.updated_at`,
+      )
+      .run(input.leadId, input.phone, input.clinic, input.status, attempts, input.wamid, input.error, sentAt, now);
+  }
+
+  updateWhatsAppDelivery(wamid: string, status: string, error: string | null): void {
+    this.db
+      .prepare(`UPDATE welcome_whatsapp SET delivery_status = ?, error = COALESCE(?, error), updated_at = ? WHERE wamid = ?`)
+      .run(status, error, formatDate(new Date()), wamid);
+  }
+
   status(settings: Settings): Record<string, unknown> {
     const runs = this.db.prepare("SELECT * FROM sync_runs ORDER BY id DESC LIMIT 5").all() as LeadRow[];
     const cursors = this.db
@@ -453,6 +533,16 @@ function welcomeLead(row: LeadRow): WelcomeLead {
   return {
     id: String(row.id),
     email: String(row.email ?? "").trim(),
+    fullName: row.full_name ? String(row.full_name) : null,
+    pageId: row.page_id ? String(row.page_id) : null,
+    pageName: row.page_name ? String(row.page_name) : null,
+  };
+}
+
+function whatsappLead(row: LeadRow): WhatsAppLead {
+  return {
+    id: String(row.id),
+    phone: String(row.phone_number ?? "").trim(),
     fullName: row.full_name ? String(row.full_name) : null,
     pageId: row.page_id ? String(row.page_id) : null,
     pageName: row.page_name ? String(row.page_name) : null,

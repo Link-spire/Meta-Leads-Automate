@@ -4,7 +4,8 @@ import { Settings } from "./config";
 import { LOOKBACK_CURSOR, SyncTotals, StoredCursor } from "./db";
 import { broadcastLead, formatDate, LeadRecord, parseDate } from "./normalize";
 import { EmailAccount, WelcomeLead, WelcomeWrite } from "./welcome-email";
-import { WELCOME_SCHEMA } from "./welcome-template";
+import { WhatsAppLead, WhatsAppWrite } from "./whatsapp";
+import { WELCOME_SCHEMA, WHATSAPP_SCHEMA } from "./welcome-template";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS sync_cursors (
@@ -53,6 +54,7 @@ export class MysqlLeadDatabase {
       await pool.query(statement);
     }
     await pool.query(WELCOME_SCHEMA);
+    await pool.query(WHATSAPP_SCHEMA);
     await database.requireUniqueLeadId();
     return database;
   }
@@ -338,6 +340,84 @@ export class MysqlLeadDatabase {
          sent_at = COALESCE(VALUES(sent_at), sent_at),
          updated_at = VALUES(updated_at)`,
       [input.leadId, input.email, input.clinic, input.status, attempts, input.error, sentAt, now],
+    );
+  }
+
+  async listPendingWelcomeWhatsApp(): Promise<WhatsAppLead[]> {
+    const cutoff = formatDate(new Date(Date.now() - 30 * 60 * 1000));
+    const [rows] = await this.query<SqlRow[]>(
+      `SELECT meta_lead_id, phone_number, full_name, page_id, page_name
+       FROM leads
+       WHERE phone_number IS NOT NULL AND TRIM(phone_number) <> ''
+         AND NOT EXISTS (
+           SELECT 1 FROM welcome_whatsapp w
+           WHERE w.lead_id = leads.meta_lead_id
+             AND (
+               w.status = 'sent'
+               OR (w.status = 'skipped' AND lower(trim(w.phone)) = lower(trim(leads.phone_number)))
+               OR (w.status = 'sending' AND w.updated_at >= ?)
+             )
+         )
+       ORDER BY lead_date, meta_lead_id`,
+      [cutoff],
+    );
+    return rows.map((row) => ({
+      id: String(row.meta_lead_id),
+      phone: String(row.phone_number ?? "").trim(),
+      fullName: row.full_name ? String(row.full_name) : null,
+      pageId: row.page_id ? String(row.page_id) : null,
+      pageName: row.page_name ? String(row.page_name) : null,
+    }));
+  }
+
+  async claimWelcomeWhatsApp(lead: WhatsAppLead, clinic: string): Promise<boolean> {
+    const now = formatDate(new Date());
+    const cutoff = formatDate(new Date(Date.now() - 30 * 60 * 1000));
+    const [updated] = await this.query<ResultSetHeader>(
+      `UPDATE welcome_whatsapp
+       SET phone = ?, clinic = ?, status = 'sending', updated_at = ?
+       WHERE lead_id = ?
+         AND (status IN ('failed', 'skipped') OR (status = 'sending' AND updated_at < ?))`,
+      [lead.phone, clinic, now, lead.id, cutoff],
+    );
+    if (updated.affectedRows > 0) return true;
+    try {
+      await this.query(
+        `INSERT INTO welcome_whatsapp (lead_id, phone, clinic, status, attempts, wamid, delivery_status, error, sent_at, updated_at)
+         VALUES (?, ?, ?, 'sending', 0, NULL, NULL, NULL, NULL, ?)`,
+        [lead.id, lead.phone, clinic, now],
+      );
+      return true;
+    } catch (error) {
+      if (isDuplicate(error)) return false;
+      throw error;
+    }
+  }
+
+  async saveWelcomeWhatsApp(input: WhatsAppWrite): Promise<void> {
+    const now = formatDate(new Date());
+    const sentAt = input.status === "sent" ? now : null;
+    const attempts = input.status === "failed" ? 1 : 0;
+    await this.query(
+      `INSERT INTO welcome_whatsapp (lead_id, phone, clinic, status, attempts, wamid, delivery_status, error, sent_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE
+         phone = VALUES(phone),
+         clinic = VALUES(clinic),
+         status = IF(VALUES(status) = 'failed' AND attempts + 1 >= 5, 'skipped', VALUES(status)),
+         attempts = IF(VALUES(status) = 'failed', attempts + 1, attempts),
+         wamid = COALESCE(VALUES(wamid), wamid),
+         error = VALUES(error),
+         sent_at = COALESCE(VALUES(sent_at), sent_at),
+         updated_at = VALUES(updated_at)`,
+      [input.leadId, input.phone, input.clinic, input.status, attempts, input.wamid, input.error, sentAt, now],
+    );
+  }
+
+  async updateWhatsAppDelivery(wamid: string, status: string, error: string | null): Promise<void> {
+    await this.query(
+      `UPDATE welcome_whatsapp SET delivery_status = ?, error = COALESCE(?, error), updated_at = ? WHERE wamid = ?`,
+      [status, error, formatDate(new Date()), wamid],
     );
   }
 

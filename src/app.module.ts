@@ -1,11 +1,12 @@
 import { Module } from "@nestjs/common";
 import { LeadDatabase } from "./db";
 import { LeadsController } from "./leads.controller";
+import { WhatsAppController } from "./whatsapp.controller";
 import { loadSettings, Settings } from "./config";
 import { SyncService } from "./sync.service";
 
 @Module({
-  controllers: [LeadsController],
+  controllers: [LeadsController, WhatsAppController],
   providers: [
     { provide: Settings, useFactory: () => loadSettings() },
     {

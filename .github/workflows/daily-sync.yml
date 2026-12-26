@@ -63,6 +63,16 @@ jobs:
           MI_SMTP_PASSWORD: ${{ secrets.MI_SMTP_PASSWORD }}
           MI_SMTP_FROM: ${{ secrets.MI_SMTP_FROM }}
           MI_SMTP_FROM_NAME: ${{ secrets.MI_SMTP_FROM_NAME }}
+          WHATSAPP_GRAPH_VERSION: ${{ secrets.WHATSAPP_GRAPH_VERSION }}
+          WHATSAPP_DEFAULT_REGION: ${{ secrets.WHATSAPP_DEFAULT_REGION }}
+          SUNCITY_WHATSAPP_TOKEN: ${{ secrets.SUNCITY_WHATSAPP_TOKEN }}
+          SUNCITY_WHATSAPP_PHONE_NUMBER_ID: ${{ secrets.SUNCITY_WHATSAPP_PHONE_NUMBER_ID }}
+          SUNCITY_WHATSAPP_TEMPLATE: ${{ secrets.SUNCITY_WHATSAPP_TEMPLATE }}
+          SUNCITY_WHATSAPP_TEMPLATE_LANG: ${{ secrets.SUNCITY_WHATSAPP_TEMPLATE_LANG }}
+          MI_WHATSAPP_TOKEN: ${{ secrets.MI_WHATSAPP_TOKEN }}
+          MI_WHATSAPP_PHONE_NUMBER_ID: ${{ secrets.MI_WHATSAPP_PHONE_NUMBER_ID }}
+          MI_WHATSAPP_TEMPLATE: ${{ secrets.MI_WHATSAPP_TEMPLATE }}
+          MI_WHATSAPP_TEMPLATE_LANG: ${{ secrets.MI_WHATSAPP_TEMPLATE_LANG }}
         run: |
           set -euo pipefail
           if [ -z "${DATABASE_URL}" ]; then

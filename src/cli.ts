@@ -1,4 +1,4 @@
-import { readdirSync, rmSync } from "fs";
+import { readdirSync, readFileSync, rmSync } from "fs";
 import { join, resolve } from "path";
 import { MISSING_CREDENTIALS, ROOT, loadSettings } from "./config";
 import { LeadDatabase } from "./db";
@@ -8,6 +8,7 @@ import { MetaClient } from "./meta";
 import { autoSyncWindow, leadFromApi, utcDayWindow } from "./normalize";
 import { realClient, runSyncLocked } from "./sync";
 import { dailyJobExitCode, deliverPendingWelcomeEmails, WelcomeRunResult } from "./welcome-email";
+import { deliverPendingWelcomeWhatsApp, parsePhoneList, sendCustomWhatsApp, whatsappConfigured, WhatsAppRunResult } from "./whatsapp";
 
 async function main() {
   const [command, ...args] = process.argv.slice(2);
@@ -61,6 +62,8 @@ async function main() {
       const result = await runSyncLocked(settings, database, realClient(settings), window ?? undefined);
       if (backfill && result.status === "ok") await database.markLookback();
       const welcome = result.status === "busy" ? null : await welcomeAfterSync(database);
+      // WhatsApp welcome is off until the test message is confirmed.
+      // const whatsapp = result.status === "busy" ? null : await whatsappAfterSync(database);
       console.log(JSON.stringify(welcome ? { ...result, welcome_emails: welcome } : result));
       process.exitCode = dailyJobExitCode(result.status, welcome?.error);
     } finally {
@@ -73,7 +76,9 @@ async function main() {
     const database = await openDatabase(settings);
     try {
       const welcome = await deliverPendingWelcomeEmails(database);
-      console.log(JSON.stringify(welcome));
+      // WhatsApp welcome is off until the test message is confirmed.
+      // const whatsapp = await whatsappAfterSync(database);
+      console.log(JSON.stringify({ welcome_emails: welcome }));
       process.exitCode = welcome.error ? 1 : 0;
     } finally {
       await database.close();
@@ -185,8 +190,59 @@ async function main() {
     return;
   }
 
-  console.error("Commands: serve, sync, welcome, import-csv, check, export-csv");
+  if (command === "whatsapp") {
+    const clinic = flag(args, "--clinic");
+    const to = flag(args, "--to");
+    const file = flag(args, "--file");
+    const body = flag(args, "--text");
+    const template = flag(args, "--template");
+    if ((clinic !== "suncity" && clinic !== "mi") || (!to && !file)) {
+      console.error("Usage: npm run whatsapp -- --clinic suncity|mi --to 4165550100[,4165550101]");
+      console.error("       npm run whatsapp -- --clinic mi --file phones.txt --text \"Your message\"");
+      console.error("       npm run whatsapp -- --clinic suncity --to 4165550100 --template template_name");
+      process.exitCode = 2;
+      return;
+    }
+    const phones = [...parsePhoneList(to ?? ""), ...(file ? parsePhoneList(readFileSync(file, "utf8")) : [])];
+    try {
+      const sent = await sendCustomWhatsApp({ clinic, phones, text: body || undefined, template: template || undefined });
+      console.log(JSON.stringify(sent));
+      process.exitCode = sent.failed ? 1 : 0;
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : error);
+      process.exitCode = 1;
+    }
+    return;
+  }
+
+  console.error("Commands: serve, sync, welcome, whatsapp, import-csv, check, export-csv");
   process.exitCode = 2;
+}
+
+function flag(args: string[], name: string): string {
+  const index = args.indexOf(name);
+  if (index < 0) return "";
+  return args[index + 1] ?? "";
+}
+
+async function whatsappAfterSync(database: Awaited<ReturnType<typeof openDatabase>>): Promise<WhatsAppRunResult> {
+  try {
+    const result = await deliverPendingWelcomeWhatsApp(database);
+    if (!whatsappConfigured()) {
+      console.log("WhatsApp welcome skipped: set SUNCITY_WHATSAPP_TOKEN and MI_WHATSAPP_TOKEN to send.");
+    }
+    return result;
+  } catch (error) {
+    return {
+      pending: 0,
+      sent: 0,
+      already: 0,
+      skipped: 0,
+      failed: 0,
+      unresolved: 0,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
 }
 
 async function welcomeAfterSync(database: Awaited<ReturnType<typeof openDatabase>>): Promise<WelcomeRunResult> {
