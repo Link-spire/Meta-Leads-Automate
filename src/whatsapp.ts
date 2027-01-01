@@ -70,21 +70,32 @@ export function whatsappGraphVersion(): string {
 }
 
 export function whatsappAccountFromEnv(clinic: "suncity" | "mi"): WhatsAppAccount | null {
+  const shared = sharedWhatsAppAccount();
+  if (!shared) return null;
   const spec = CLINIC_WHATSAPP[clinic];
-  const token = text(process.env[`${spec.prefix}_WHATSAPP_TOKEN`]);
-  const phoneNumberId = text(process.env[`${spec.prefix}_WHATSAPP_PHONE_NUMBER_ID`]);
-  if (!token || !phoneNumberId) return null;
   return {
     clinic,
-    token,
-    phoneNumberId,
+    token: shared.token,
+    phoneNumberId: shared.phoneNumberId,
     template: text(process.env[`${spec.prefix}_WHATSAPP_TEMPLATE`]) || spec.template,
     language: text(process.env[`${spec.prefix}_WHATSAPP_TEMPLATE_LANG`]) || "en_US",
   };
 }
 
 export function whatsappConfigured(): boolean {
-  return Boolean(whatsappAccountFromEnv("suncity") || whatsappAccountFromEnv("mi"));
+  return Boolean(sharedWhatsAppAccount());
+}
+
+function sharedWhatsAppAccount(): { token: string; phoneNumberId: string } | null {
+  const pairs = [
+    [text(process.env.WHATSAPP_TOKEN), text(process.env.WHATSAPP_PHONE_NUMBER_ID)],
+    [text(process.env.SUNCITY_WHATSAPP_TOKEN), text(process.env.SUNCITY_WHATSAPP_PHONE_NUMBER_ID)],
+    [text(process.env.MI_WHATSAPP_TOKEN), text(process.env.MI_WHATSAPP_PHONE_NUMBER_ID)],
+  ];
+  for (const [token, phoneNumberId] of pairs) {
+    if (token && phoneNumberId) return { token, phoneNumberId };
+  }
+  return null;
 }
 
 /** Digits only, with country code, as the Cloud API expects. Canadian numbers may omit +1. */
@@ -128,10 +139,23 @@ export async function deliverPendingWelcomeWhatsApp(
   sender: WhatsAppSender = createWhatsAppSender(),
 ): Promise<WhatsAppRunResult> {
   if (!whatsappConfigured()) {
-    return { ...EMPTY, error: null };
+    return { ...EMPTY, error: "WhatsApp welcome skipped: set the shared WhatsApp token and phone number id." };
   }
   const pending = await database.listPendingWelcomeWhatsApp();
   return sendPendingWelcomeWhatsApp(database, sender, pending);
+}
+
+export async function deliverWelcomeWhatsAppUntilSettled(
+  database: WhatsAppDatabase,
+  sender: WhatsAppSender = createWhatsAppSender(),
+  passes = 3,
+): Promise<WhatsAppRunResult> {
+  let result = await deliverPendingWelcomeWhatsApp(database, sender);
+  for (let pass = 1; pass < passes && result.failed > 0; pass += 1) {
+    await delay(1000);
+    result = await deliverPendingWelcomeWhatsApp(database, sender);
+  }
+  return result;
 }
 
 export async function sendPendingWelcomeWhatsApp(
@@ -174,7 +198,7 @@ export async function sendPendingWelcomeWhatsApp(
     const account = whatsappAccountFromEnv(group.clinic.key);
     if (!account) {
       result.unresolved += group.leads.length;
-      result.error = `No WhatsApp account for ${group.clinic.name}. Set its token and phone number id.`;
+      result.error = "No WhatsApp account is set. Add the shared token and phone number id.";
       continue;
     }
     const otherClinic = group.clinic.key === "suncity" ? "mi" : "suncity";
@@ -199,7 +223,7 @@ export async function sendPendingWelcomeWhatsApp(
 
     let wamid: string;
     try {
-      wamid = await sender.sendTemplate(account, group.phone);
+      wamid = await sendTemplateWithRetry(sender, account, group.phone);
     } catch (error) {
       const reason = publicError(error, account.token);
       for (const lead of claimed) {
@@ -241,10 +265,23 @@ export async function sendPendingWelcomeWhatsApp(
     if (pauseMs > 0 && sentCount < groups.size) await delay(pauseMs);
   }
 
-  if (result.failed && result.sent === 0 && result.pending > 0 && !result.error) {
+  if (result.failed && !result.error) {
     result.error = `WhatsApp welcome failed for ${result.failed} number${result.failed === 1 ? "" : "s"}.`;
   }
   return result;
+}
+
+async function sendTemplateWithRetry(sender: WhatsAppSender, account: WhatsAppAccount, to: string): Promise<string> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    try {
+      return await sender.sendTemplate(account, to);
+    } catch (error) {
+      lastError = error;
+      if (attempt < 3) await delay(500 * attempt);
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
 
 export async function sendCustomWhatsApp(options: {
@@ -257,7 +294,7 @@ export async function sendCustomWhatsApp(options: {
   pauseMs?: number;
 }): Promise<{ sent: number; failed: number; skipped: number; results: Array<{ phone: string; ok: boolean; detail: string }> }> {
   const account = whatsappAccountFromEnv(options.clinic);
-  if (!account) throw new Error(`No WhatsApp account for ${options.clinic}. Set its token and phone number id.`);
+  if (!account) throw new Error("No WhatsApp account is set. Add the shared token and phone number id.");
   const sender = options.sender ?? createWhatsAppSender();
   const pauseMs = options.pauseMs ?? 200;
   const sendAccount = options.template
@@ -346,6 +383,7 @@ async function postMessage(account: WhatsAppAccount, body: Record<string, unknow
       "Content-Type": "application/json",
     },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(30_000),
   });
   const payload = (await response.json()) as {
     messages?: Array<{ id?: string }>;

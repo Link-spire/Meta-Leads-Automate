@@ -3,8 +3,9 @@ name: Daily lead sync
 # 00:05 UTC is 05:05 in Pakistan. SYNC_ON_START=true reads SYNC_LOOKBACK_DAYS once (default 90).
 # After that, and when SYNC_ON_START=false, the run reads the whole previous UTC day:
 # midnight on 24 Nov reads 23 Nov, and midnight on 25 Nov reads 24 Nov.
-# Saved leads that have not received a welcome email get one. Suncity pages get the
-# Suncity template and Mi Dental Care pages get the Mi Dental Care template.
+# Saved leads that have not received a welcome email or WhatsApp message get one.
+# Suncity pages get the Suncity email and template. Mi Dental Care pages get the
+# Mi Dental Care email and template. Both clinics send WhatsApp from the same number.
 # Pass a UTC day to re-read that one day. Scheduled runs happen from the default branch.
 on:
   schedule:
@@ -26,7 +27,42 @@ concurrency:
 jobs:
   sync:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
+    env:
+      REQUESTED_DAY: ${{ inputs.day }}
+      META_ACCESS_TOKEN: ${{ secrets.META_ACCESS_TOKEN }}
+      META_PAGE_ID: ${{ secrets.META_PAGE_ID }}
+      META_ACCESS_TOKEN_2: ${{ secrets.META_ACCESS_TOKEN_2 }}
+      META_PAGE_ID_2: ${{ secrets.META_PAGE_ID_2 }}
+      META_FORM_IDS: ${{ secrets.META_FORM_IDS }}
+      META_CAMPAIGN_FILTER: ${{ secrets.META_CAMPAIGN_FILTER }}
+      META_FORM_FILTER: ${{ secrets.META_FORM_FILTER }}
+      META_GRAPH_VERSION: ${{ secrets.META_GRAPH_VERSION }}
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      SYNC_ON_START: ${{ secrets.SYNC_ON_START }}
+      SYNC_LOOKBACK_DAYS: ${{ secrets.SYNC_LOOKBACK_DAYS }}
+      SUNCITY_SMTP_HOST: ${{ secrets.SUNCITY_SMTP_HOST }}
+      SUNCITY_SMTP_PORT: ${{ secrets.SUNCITY_SMTP_PORT }}
+      SUNCITY_SMTP_USER: ${{ secrets.SUNCITY_SMTP_USER }}
+      SUNCITY_SMTP_PASSWORD: ${{ secrets.SUNCITY_SMTP_PASSWORD }}
+      SUNCITY_SMTP_FROM: ${{ secrets.SUNCITY_SMTP_FROM }}
+      SUNCITY_SMTP_FROM_NAME: ${{ secrets.SUNCITY_SMTP_FROM_NAME }}
+      MI_SMTP_HOST: ${{ secrets.MI_SMTP_HOST }}
+      MI_SMTP_PORT: ${{ secrets.MI_SMTP_PORT }}
+      MI_SMTP_USER: ${{ secrets.MI_SMTP_USER }}
+      MI_SMTP_PASSWORD: ${{ secrets.MI_SMTP_PASSWORD }}
+      MI_SMTP_FROM: ${{ secrets.MI_SMTP_FROM }}
+      MI_SMTP_FROM_NAME: ${{ secrets.MI_SMTP_FROM_NAME }}
+      WHATSAPP_GRAPH_VERSION: ${{ secrets.WHATSAPP_GRAPH_VERSION }}
+      WHATSAPP_DEFAULT_REGION: ${{ secrets.WHATSAPP_DEFAULT_REGION }}
+      WHATSAPP_TOKEN: ${{ secrets.WHATSAPP_TOKEN }}
+      WHATSAPP_PHONE_NUMBER_ID: ${{ secrets.WHATSAPP_PHONE_NUMBER_ID }}
+      SUNCITY_WHATSAPP_TOKEN: ${{ secrets.SUNCITY_WHATSAPP_TOKEN }}
+      SUNCITY_WHATSAPP_PHONE_NUMBER_ID: ${{ secrets.SUNCITY_WHATSAPP_PHONE_NUMBER_ID }}
+      SUNCITY_WHATSAPP_TEMPLATE: ${{ secrets.SUNCITY_WHATSAPP_TEMPLATE }}
+      SUNCITY_WHATSAPP_TEMPLATE_LANG: ${{ secrets.SUNCITY_WHATSAPP_TEMPLATE_LANG }}
+      MI_WHATSAPP_TEMPLATE: ${{ secrets.MI_WHATSAPP_TEMPLATE }}
+      MI_WHATSAPP_TEMPLATE_LANG: ${{ secrets.MI_WHATSAPP_TEMPLATE_LANG }}
     steps:
       - uses: actions/checkout@v4
 
@@ -37,42 +73,7 @@ jobs:
 
       - run: npm ci
 
-      - name: Sync leads into MySQL
-        env:
-          REQUESTED_DAY: ${{ inputs.day }}
-          META_ACCESS_TOKEN: ${{ secrets.META_ACCESS_TOKEN }}
-          META_PAGE_ID: ${{ secrets.META_PAGE_ID }}
-          META_ACCESS_TOKEN_2: ${{ secrets.META_ACCESS_TOKEN_2 }}
-          META_PAGE_ID_2: ${{ secrets.META_PAGE_ID_2 }}
-          META_FORM_IDS: ${{ secrets.META_FORM_IDS }}
-          META_CAMPAIGN_FILTER: ${{ secrets.META_CAMPAIGN_FILTER }}
-          META_FORM_FILTER: ${{ secrets.META_FORM_FILTER }}
-          META_GRAPH_VERSION: ${{ secrets.META_GRAPH_VERSION }}
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
-          SYNC_ON_START: ${{ secrets.SYNC_ON_START }}
-          SYNC_LOOKBACK_DAYS: ${{ secrets.SYNC_LOOKBACK_DAYS }}
-          SUNCITY_SMTP_HOST: ${{ secrets.SUNCITY_SMTP_HOST }}
-          SUNCITY_SMTP_PORT: ${{ secrets.SUNCITY_SMTP_PORT }}
-          SUNCITY_SMTP_USER: ${{ secrets.SUNCITY_SMTP_USER }}
-          SUNCITY_SMTP_PASSWORD: ${{ secrets.SUNCITY_SMTP_PASSWORD }}
-          SUNCITY_SMTP_FROM: ${{ secrets.SUNCITY_SMTP_FROM }}
-          SUNCITY_SMTP_FROM_NAME: ${{ secrets.SUNCITY_SMTP_FROM_NAME }}
-          MI_SMTP_HOST: ${{ secrets.MI_SMTP_HOST }}
-          MI_SMTP_PORT: ${{ secrets.MI_SMTP_PORT }}
-          MI_SMTP_USER: ${{ secrets.MI_SMTP_USER }}
-          MI_SMTP_PASSWORD: ${{ secrets.MI_SMTP_PASSWORD }}
-          MI_SMTP_FROM: ${{ secrets.MI_SMTP_FROM }}
-          MI_SMTP_FROM_NAME: ${{ secrets.MI_SMTP_FROM_NAME }}
-          WHATSAPP_GRAPH_VERSION: ${{ secrets.WHATSAPP_GRAPH_VERSION }}
-          WHATSAPP_DEFAULT_REGION: ${{ secrets.WHATSAPP_DEFAULT_REGION }}
-          SUNCITY_WHATSAPP_TOKEN: ${{ secrets.SUNCITY_WHATSAPP_TOKEN }}
-          SUNCITY_WHATSAPP_PHONE_NUMBER_ID: ${{ secrets.SUNCITY_WHATSAPP_PHONE_NUMBER_ID }}
-          SUNCITY_WHATSAPP_TEMPLATE: ${{ secrets.SUNCITY_WHATSAPP_TEMPLATE }}
-          SUNCITY_WHATSAPP_TEMPLATE_LANG: ${{ secrets.SUNCITY_WHATSAPP_TEMPLATE_LANG }}
-          MI_WHATSAPP_TOKEN: ${{ secrets.MI_WHATSAPP_TOKEN }}
-          MI_WHATSAPP_PHONE_NUMBER_ID: ${{ secrets.MI_WHATSAPP_PHONE_NUMBER_ID }}
-          MI_WHATSAPP_TEMPLATE: ${{ secrets.MI_WHATSAPP_TEMPLATE }}
-          MI_WHATSAPP_TEMPLATE_LANG: ${{ secrets.MI_WHATSAPP_TEMPLATE_LANG }}
+      - name: Check required secrets
         run: |
           set -euo pipefail
           if [ -z "${DATABASE_URL}" ]; then
@@ -96,6 +97,11 @@ jobs:
             exit 1
           fi
 
+      - name: Sync leads into MySQL
+        id: sync
+        continue-on-error: true
+        run: |
+          set -euo pipefail
           if [ -n "${REQUESTED_DAY}" ]; then
             if ! printf "%s" "${REQUESTED_DAY}" | grep -Eq "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"; then
               echo "Expected YYYY-MM-DD, got: ${REQUESTED_DAY}"
@@ -106,4 +112,18 @@ jobs:
           else
             echo "Syncing the whole previous UTC day."
             npm run sync -- auto
+          fi
+
+      - name: Send pending welcome email and WhatsApp
+        id: welcome
+        if: always()
+        run: npm run welcome
+
+      - name: Finish the daily job
+        if: always()
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.sync.outcome }}" != "success" ] || [ "${{ steps.welcome.outcome }}" != "success" ]; then
+            echo "Daily job did not finish cleanly. Unsent welcomes stay pending for the next run."
+            exit 1
           fi

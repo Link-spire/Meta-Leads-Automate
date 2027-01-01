@@ -106,7 +106,7 @@ describe("welcome delivery", () => {
     database.close();
   });
 
-  it("retries a failed welcome and stops after five attempts", async () => {
+  it("keeps retrying a failed welcome on the next run", async () => {
     const directory = mkdtempSync(join(tmpdir(), "welcome-fail-"));
     const database = LeadDatabase.open(join(directory, "leads.db"));
     database.upsertLead(lead("sun-1", "ada@example.com", SUNCITY_PAGE_ID, "Suncity Dental Care"));
@@ -117,15 +117,12 @@ describe("welcome delivery", () => {
         throw new Error("mailbox unavailable secret");
       },
     };
-    for (let attempt = 0; attempt < 5; attempt += 1) {
+    for (let attempt = 0; attempt < 6; attempt += 1) {
       const result = await sendPendingWelcomeEmails(database, mailer, account, { pauseMs: 0 });
       assert.equal(result.failed, 1);
+      assert.equal(result.pending, 1);
     }
-    assert.equal(calls, 5);
-    const stopped = await sendPendingWelcomeEmails(database, mailer, account, { pauseMs: 0 });
-    assert.equal(stopped.pending, 0);
-    assert.equal(stopped.failed, 0);
-    assert.equal(calls, 5);
+    assert.equal(calls, 18);
     const stored = database.getLead("sun-1");
     assert.equal(stored?.email, "ada@example.com");
     const welcome = database["db"].prepare("SELECT status, attempts, error FROM welcome_emails WHERE lead_id = ?").get("sun-1") as {
@@ -133,10 +130,11 @@ describe("welcome delivery", () => {
       attempts: number;
       error: string;
     };
-    assert.equal(welcome.status, "skipped");
-    assert.equal(welcome.attempts, 5);
+    assert.equal(welcome.status, "failed");
+    assert.equal(welcome.attempts, 6);
     assert.match(welcome.error, /mailbox unavailable \[hidden\]/);
     assert.doesNotMatch(welcome.error, /secret/);
+    assert.deepEqual(database.listPendingWelcomeLeads().map((row) => row.id), ["sun-1"]);
     database.close();
   });
 });
@@ -293,6 +291,7 @@ describe("daily job result", () => {
     assert.equal(dailyJobExitCode("ok", null), 0);
     assert.equal(dailyJobExitCode("ok", undefined), 0);
     assert.equal(dailyJobExitCode("ok", "Welcome email failed for 1 address."), 1);
+    assert.equal(dailyJobExitCode("ok", null, "WhatsApp welcome failed for 1 number."), 1);
     assert.equal(dailyJobExitCode("error", null), 1);
     assert.equal(dailyJobExitCode("busy", "should not send"), 0);
   });
@@ -394,7 +393,7 @@ describe("welcome delivery details", () => {
     const first = await sendPendingWelcomeEmails(database, mailer, account, { pauseMs: 0 });
     assert.equal(first.sent, 1);
     assert.equal(first.failed, 1);
-    assert.equal(first.error, null);
+    assert.match(first.error ?? "", /Welcome email failed for 1 address/);
     assert.equal(welcomeStatus(database, "sun-1")?.status, "sent");
     assert.equal(welcomeStatus(database, "mi-1")?.status, "failed");
     const second = await sendPendingWelcomeEmails(database, { async send() {} }, account, { pauseMs: 0 });

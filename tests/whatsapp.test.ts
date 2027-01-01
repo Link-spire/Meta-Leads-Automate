@@ -38,6 +38,8 @@ function lead(id: string, phone: string, pageId: string, pageName: string) {
 
 function withWhatsApp(run: () => Promise<void> | void) {
   const names = [
+    "WHATSAPP_TOKEN",
+    "WHATSAPP_PHONE_NUMBER_ID",
     "SUNCITY_WHATSAPP_TOKEN",
     "SUNCITY_WHATSAPP_PHONE_NUMBER_ID",
     "SUNCITY_WHATSAPP_TEMPLATE",
@@ -47,11 +49,13 @@ function withWhatsApp(run: () => Promise<void> | void) {
     "WHATSAPP_DEFAULT_REGION",
   ];
   const saved = new Map(names.map((name) => [name, process.env[name]]));
-  process.env.SUNCITY_WHATSAPP_TOKEN = "suncity-token";
+  delete process.env.WHATSAPP_TOKEN;
+  delete process.env.WHATSAPP_PHONE_NUMBER_ID;
+  process.env.SUNCITY_WHATSAPP_TOKEN = "shared-token";
   process.env.SUNCITY_WHATSAPP_PHONE_NUMBER_ID = "111";
   process.env.SUNCITY_WHATSAPP_TEMPLATE = "suncity_facebook_lead_welcome";
-  process.env.MI_WHATSAPP_TOKEN = "mi-token";
-  process.env.MI_WHATSAPP_PHONE_NUMBER_ID = "222";
+  delete process.env.MI_WHATSAPP_TOKEN;
+  delete process.env.MI_WHATSAPP_PHONE_NUMBER_ID;
   process.env.MI_WHATSAPP_TEMPLATE = "mi_facebook_lead_welcome";
   process.env.WHATSAPP_DEFAULT_REGION = "CA";
   return Promise.resolve()
@@ -91,7 +95,7 @@ describe("whatsapp welcome", () => {
     assert.deepEqual(parsePhoneList("4165550100, 4165550101\n4165550102"), ["4165550100", "4165550101", "4165550102"]);
   });
 
-  it("sends each clinic from its own WhatsApp account and does not send the same phone twice", async () => {
+  it("sends each clinic template from the shared WhatsApp number and does not send the same phone twice", async () => {
     await withWhatsApp(async () => {
       const directory = mkdtempSync(join(tmpdir(), "whatsapp-"));
       const database = LeadDatabase.open(join(directory, "leads.db"));
@@ -99,10 +103,16 @@ describe("whatsapp welcome", () => {
       database.upsertLead(lead("sun-2", "+1 416 555 0100", SUNCITY_PAGE_ID, "Suncity Dental Care"));
       database.upsertLead(lead("mi-1", "4165550100", MI_PAGE_ID, "Mi Dental Care"));
       database.upsertLead(lead("bad", "123", MI_PAGE_ID, "Mi Dental Care"));
-      const sent: Array<{ clinic: string; template: string; to: string }> = [];
+      const sent: Array<{ clinic: string; template: string; phoneNumberId: string; token: string; to: string }> = [];
       const sender: WhatsAppSender = {
         async sendTemplate(account, to) {
-          sent.push({ clinic: account.clinic, template: account.template, to });
+          sent.push({
+            clinic: account.clinic,
+            template: account.template,
+            phoneNumberId: account.phoneNumberId,
+            token: account.token,
+            to,
+          });
           return `wamid.${account.clinic}.${to}`;
         },
         async sendText() {
@@ -113,8 +123,11 @@ describe("whatsapp welcome", () => {
       assert.equal(first.sent, 2);
       assert.equal(first.skipped, 1);
       assert.deepEqual(
-        sent.map((item) => `${item.clinic}|${item.template}|${item.to}`).sort(),
-        ["mi|mi_facebook_lead_welcome|14165550100", "suncity|suncity_facebook_lead_welcome|14165550100"],
+        sent.map((item) => `${item.clinic}|${item.template}|${item.phoneNumberId}|${item.token}|${item.to}`).sort(),
+        [
+          "mi|mi_facebook_lead_welcome|111|shared-token|14165550100",
+          "suncity|suncity_facebook_lead_welcome|111|shared-token|14165550100",
+        ],
       );
       const second = await sendPendingWelcomeWhatsApp(database, sender, database.listPendingWelcomeWhatsApp(), 0);
       assert.equal(second.sent, 0);
@@ -123,9 +136,32 @@ describe("whatsapp welcome", () => {
     });
   });
 
-  it("leaves a clinic unsent when its WhatsApp account is missing", async () => {
+  it("sends the Mi Dental template from the shared number when only the Suncity credentials are set", async () => {
     await withWhatsApp(async () => {
-      delete process.env.MI_WHATSAPP_TOKEN;
+      const directory = mkdtempSync(join(tmpdir(), "whatsapp-shared-"));
+      const database = LeadDatabase.open(join(directory, "leads.db"));
+      database.upsertLead(lead("mi-1", "4165550101", MI_PAGE_ID, "Mi Dental Care"));
+      const sent: string[] = [];
+      const sender: WhatsAppSender = {
+        async sendTemplate(account, to) {
+          sent.push(`${account.clinic}|${account.template}|${account.phoneNumberId}|${to}`);
+          return "wamid.ok";
+        },
+        async sendText() {
+          return "wamid.text";
+        },
+      };
+      const result = await sendPendingWelcomeWhatsApp(database, sender, database.listPendingWelcomeWhatsApp(), 0);
+      assert.equal(result.sent, 1);
+      assert.deepEqual(sent, ["mi|mi_facebook_lead_welcome|111|14165550101"]);
+      database.close();
+    });
+  });
+
+  it("leaves both clinics unsent when the shared WhatsApp account is missing", async () => {
+    await withWhatsApp(async () => {
+      delete process.env.SUNCITY_WHATSAPP_TOKEN;
+      delete process.env.SUNCITY_WHATSAPP_PHONE_NUMBER_ID;
       const directory = mkdtempSync(join(tmpdir(), "whatsapp-missing-"));
       const database = LeadDatabase.open(join(directory, "leads.db"));
       database.upsertLead(lead("sun-1", "4165550100", SUNCITY_PAGE_ID, "Suncity Dental Care"));
@@ -141,9 +177,12 @@ describe("whatsapp welcome", () => {
         },
       };
       const result = await sendPendingWelcomeWhatsApp(database, sender, database.listPendingWelcomeWhatsApp(), 0);
-      assert.equal(result.sent, 1);
-      assert.deepEqual(sent, ["suncity:14165550100"]);
-      assert.deepEqual(database.listPendingWelcomeWhatsApp().map((row) => row.id), ["mi-1"]);
+      assert.equal(result.sent, 0);
+      assert.deepEqual(sent, []);
+      assert.deepEqual(
+        database.listPendingWelcomeWhatsApp().map((row) => row.id).sort(),
+        ["mi-1", "sun-1"],
+      );
       database.close();
     });
   });
@@ -180,7 +219,7 @@ describe("whatsapp welcome", () => {
       database.upsertLead(lead("sun-1", "4165550100", SUNCITY_PAGE_ID, "Suncity Dental Care"));
       const sender: WhatsAppSender = {
         async sendTemplate() {
-          throw new Error("template name does not exist suncity-token");
+          throw new Error("template name does not exist shared-token");
         },
         async sendText() {
           throw new Error("welcome must use a template");
@@ -195,7 +234,7 @@ describe("whatsapp welcome", () => {
       };
       assert.equal(row.status, "failed");
       assert.match(row.error, /template name does not exist \[hidden\]/);
-      assert.doesNotMatch(row.error, /suncity-token/);
+      assert.doesNotMatch(row.error, /shared-token/);
       database.close();
     });
   });
@@ -225,26 +264,36 @@ describe("whatsapp welcome", () => {
     });
   });
 
-  it("sends the Suncity welcome template only from the Suncity account", async () => {
+  it("sends each clinic template from the shared WhatsApp number", async () => {
     await withWhatsApp(async () => {
       const sent: string[] = [];
       const sender: WhatsAppSender = {
         async sendTemplate(account, to) {
           sent.push(`${account.clinic}|${account.template}|${account.phoneNumberId}|${to}`);
-          return "wamid.suncity";
+          return "wamid.shared";
         },
         async sendText() {
           throw new Error("test send must use the welcome template");
         },
       };
-      const result = await sendCustomWhatsApp({
+      const suncity = await sendCustomWhatsApp({
         clinic: "suncity",
         phones: ["+923425552020"],
         sender,
         pauseMs: 0,
       });
-      assert.equal(result.sent, 1);
-      assert.deepEqual(sent, ["suncity|suncity_facebook_lead_welcome|111|923425552020"]);
+      const mi = await sendCustomWhatsApp({
+        clinic: "mi",
+        phones: ["+923425552020"],
+        sender,
+        pauseMs: 0,
+      });
+      assert.equal(suncity.sent, 1);
+      assert.equal(mi.sent, 1);
+      assert.deepEqual(sent, [
+        "suncity|suncity_facebook_lead_welcome|111|923425552020",
+        "mi|mi_facebook_lead_welcome|111|923425552020",
+      ]);
     });
   });
 

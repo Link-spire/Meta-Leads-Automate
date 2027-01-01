@@ -2,8 +2,8 @@ import { Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy } from "@ne
 import { MISSING_CREDENTIALS, Settings } from "./config";
 import { LeadDatabase } from "./db";
 import { realClient, runSyncLocked } from "./sync";
-import { deliverPendingWelcomeEmails } from "./welcome-email";
-import { deliverPendingWelcomeWhatsApp } from "./whatsapp";
+import { deliverWelcomeEmailsUntilSettled } from "./welcome-email";
+import { deliverWelcomeWhatsAppUntilSettled } from "./whatsapp";
 
 @Injectable()
 export class SyncService implements OnApplicationBootstrap, OnModuleDestroy {
@@ -37,17 +37,16 @@ export class SyncService implements OnApplicationBootstrap, OnModuleDestroy {
 
   private async sendWelcomeEmails() {
     try {
-      const welcome = await deliverPendingWelcomeEmails(this.database);
+      const welcome = await deliverWelcomeEmailsUntilSettled(this.database);
       this.logger.log(
         `Welcome emails: sent=${welcome.sent} already=${welcome.already} skipped=${welcome.skipped} failed=${welcome.failed} unresolved=${welcome.unresolved}`,
       );
       if (welcome.error) this.logger.error(welcome.error);
-      // WhatsApp welcome is off until the test message is confirmed.
-      // const whatsapp = await deliverPendingWelcomeWhatsApp(this.database);
-      // this.logger.log(
-      //   `Welcome WhatsApp: sent=${whatsapp.sent} already=${whatsapp.already} skipped=${whatsapp.skipped} failed=${whatsapp.failed} unresolved=${whatsapp.unresolved}`,
-      // );
-      // if (whatsapp.error) this.logger.error(whatsapp.error);
+      const whatsapp = await deliverWelcomeWhatsAppUntilSettled(this.database);
+      this.logger.log(
+        `Welcome WhatsApp: sent=${whatsapp.sent} already=${whatsapp.already} skipped=${whatsapp.skipped} failed=${whatsapp.failed} unresolved=${whatsapp.unresolved}`,
+      );
+      if (whatsapp.error) this.logger.error(whatsapp.error);
     } catch (error) {
       this.logger.error(error instanceof Error ? error.message : String(error));
     }

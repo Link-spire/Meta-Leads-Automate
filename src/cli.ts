@@ -7,8 +7,8 @@ import { importCsvFiles } from "./importer";
 import { MetaClient } from "./meta";
 import { autoSyncWindow, leadFromApi, utcDayWindow } from "./normalize";
 import { realClient, runSyncLocked } from "./sync";
-import { dailyJobExitCode, deliverPendingWelcomeEmails, WelcomeRunResult } from "./welcome-email";
-import { deliverPendingWelcomeWhatsApp, parsePhoneList, sendCustomWhatsApp, whatsappConfigured, WhatsAppRunResult } from "./whatsapp";
+import { dailyJobExitCode, deliverWelcomeEmailsUntilSettled, WelcomeRunResult } from "./welcome-email";
+import { deliverWelcomeWhatsAppUntilSettled, parsePhoneList, sendCustomWhatsApp, whatsappConfigured, WhatsAppRunResult } from "./whatsapp";
 
 async function main() {
   const [command, ...args] = process.argv.slice(2);
@@ -62,10 +62,9 @@ async function main() {
       const result = await runSyncLocked(settings, database, realClient(settings), window ?? undefined);
       if (backfill && result.status === "ok") await database.markLookback();
       const welcome = result.status === "busy" ? null : await welcomeAfterSync(database);
-      // WhatsApp welcome is off until the test message is confirmed.
-      // const whatsapp = result.status === "busy" ? null : await whatsappAfterSync(database);
-      console.log(JSON.stringify(welcome ? { ...result, welcome_emails: welcome } : result));
-      process.exitCode = dailyJobExitCode(result.status, welcome?.error);
+      const whatsapp = result.status === "busy" ? null : await whatsappAfterSync(database);
+      console.log(JSON.stringify(welcome ? { ...result, welcome_emails: welcome, welcome_whatsapp: whatsapp } : result));
+      process.exitCode = dailyJobExitCode(result.status, welcome?.error, whatsapp?.error);
     } finally {
       database.close();
     }
@@ -75,11 +74,10 @@ async function main() {
   if (command === "welcome") {
     const database = await openDatabase(settings);
     try {
-      const welcome = await deliverPendingWelcomeEmails(database);
-      // WhatsApp welcome is off until the test message is confirmed.
-      // const whatsapp = await whatsappAfterSync(database);
-      console.log(JSON.stringify({ welcome_emails: welcome }));
-      process.exitCode = welcome.error ? 1 : 0;
+      const welcome = await welcomeAfterSync(database);
+      const whatsapp = await whatsappAfterSync(database);
+      console.log(JSON.stringify({ welcome_emails: welcome, welcome_whatsapp: whatsapp }));
+      process.exitCode = welcome.error || whatsapp.error ? 1 : 0;
     } finally {
       await database.close();
     }
@@ -227,9 +225,9 @@ function flag(args: string[], name: string): string {
 
 async function whatsappAfterSync(database: Awaited<ReturnType<typeof openDatabase>>): Promise<WhatsAppRunResult> {
   try {
-    const result = await deliverPendingWelcomeWhatsApp(database);
+    const result = await deliverWelcomeWhatsAppUntilSettled(database);
     if (!whatsappConfigured()) {
-      console.log("WhatsApp welcome skipped: set SUNCITY_WHATSAPP_TOKEN and MI_WHATSAPP_TOKEN to send.");
+      console.log("WhatsApp welcome skipped: set the shared WhatsApp token and phone number id to send.");
     }
     return result;
   } catch (error) {
@@ -247,7 +245,7 @@ async function whatsappAfterSync(database: Awaited<ReturnType<typeof openDatabas
 
 async function welcomeAfterSync(database: Awaited<ReturnType<typeof openDatabase>>): Promise<WelcomeRunResult> {
   try {
-    return await deliverPendingWelcomeEmails(database);
+    return await deliverWelcomeEmailsUntilSettled(database);
   } catch (error) {
     return {
       pending: 0,

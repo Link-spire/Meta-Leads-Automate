@@ -132,10 +132,14 @@ export function resolveWelcomeAccount(stored: EmailAccount | null): EmailAccount
   return from ? { ...base, emailAddress: from } : base;
 }
 
-export function dailyJobExitCode(syncStatus: string, welcomeError: string | null | undefined): number {
+export function dailyJobExitCode(
+  syncStatus: string,
+  welcomeError: string | null | undefined,
+  whatsappError?: string | null,
+): number {
   if (syncStatus === "busy") return 0;
   if (syncStatus !== "ok") return 1;
-  return welcomeError ? 1 : 0;
+  return welcomeError || whatsappError ? 1 : 0;
 }
 
 export function createSmtpMailer(account: EmailAccount): MailSender {
@@ -144,20 +148,36 @@ export function createSmtpMailer(account: EmailAccount): MailSender {
     port: account.smtpPort,
     secure: account.smtpPort === 465,
     auth: { user: account.smtpUser, pass: account.smtpPass },
+    connectionTimeout: 20_000,
+    greetingTimeout: 20_000,
+    socketTimeout: 30_000,
   });
   return {
     async send(message) {
-      await transport.sendMail({
-        from: message.from,
-        to: message.to,
-        replyTo: message.replyTo,
-        subject: message.subject,
-        html: message.html,
-        text: message.text,
-        attachments: message.attachments,
-      });
+      await withTimeout(
+        transport.sendMail({
+          from: message.from,
+          to: message.to,
+          replyTo: message.replyTo,
+          subject: message.subject,
+          html: message.html,
+          text: message.text,
+          attachments: message.attachments,
+        }),
+        30_000,
+        "Welcome email timed out",
+      );
     },
   };
+}
+
+export async function deliverWelcomeEmailsUntilSettled(database: WelcomeDatabase, passes = 3): Promise<WelcomeRunResult> {
+  let result = await deliverPendingWelcomeEmails(database);
+  for (let pass = 1; pass < passes && result.failed > 0; pass += 1) {
+    await delay(1000);
+    result = await deliverPendingWelcomeEmails(database);
+  }
+  return result;
 }
 
 export async function deliverPendingWelcomeEmails(database: WelcomeDatabase): Promise<WelcomeRunResult> {
@@ -243,7 +263,7 @@ export async function sendPendingWelcomeEmails(
       attachments: content.attachments,
     };
     try {
-      await sender.send(message);
+      await sendMailWithRetry(sender, message);
     } catch (error) {
       const reason = publicError(error, clinicAccount.smtpPass);
       for (const lead of claimed) {
@@ -282,10 +302,38 @@ export async function sendPendingWelcomeEmails(
     );
     if (pauseMs > 0 && sentCount < groups.size) await delay(pauseMs);
   }
-  if (result.failed && result.sent === 0 && result.pending > 0) {
+  if (result.failed && !result.error) {
     result.error = `Welcome email failed for ${result.failed} address${result.failed === 1 ? "" : "es"}.`;
   }
   return result;
+}
+
+async function sendMailWithRetry(sender: MailSender, message: OutboundMail): Promise<void> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    try {
+      await sender.send(message);
+      return;
+    } catch (error) {
+      lastError = error;
+      if (attempt < 3) await delay(500 * attempt);
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error(String(lastError));
+}
+
+async function withTimeout<T>(work: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 const CLINIC_MARKERS = {

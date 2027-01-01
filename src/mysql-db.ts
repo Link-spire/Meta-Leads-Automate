@@ -334,7 +334,7 @@ export class MysqlLeadDatabase {
        ON DUPLICATE KEY UPDATE
          email = VALUES(email),
          clinic = VALUES(clinic),
-         status = IF(VALUES(status) = 'failed' AND attempts + 1 >= 5, 'skipped', VALUES(status)),
+         status = VALUES(status),
          attempts = IF(VALUES(status) = 'failed', attempts + 1, attempts),
          error = VALUES(error),
          sent_at = COALESCE(VALUES(sent_at), sent_at),
@@ -404,7 +404,7 @@ export class MysqlLeadDatabase {
        ON DUPLICATE KEY UPDATE
          phone = VALUES(phone),
          clinic = VALUES(clinic),
-         status = IF(VALUES(status) = 'failed' AND attempts + 1 >= 5, 'skipped', VALUES(status)),
+         status = VALUES(status),
          attempts = IF(VALUES(status) = 'failed', attempts + 1, attempts),
          wamid = COALESCE(VALUES(wamid), wamid),
          error = VALUES(error),

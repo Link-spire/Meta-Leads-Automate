@@ -395,10 +395,7 @@ export class LeadDatabase {
            email = excluded.email,
            clinic = excluded.clinic,
            attempts = CASE WHEN excluded.status = 'failed' THEN welcome_emails.attempts + 1 ELSE welcome_emails.attempts END,
-           status = CASE
-             WHEN excluded.status = 'failed' AND welcome_emails.attempts + 1 >= 5 THEN 'skipped'
-             ELSE excluded.status
-           END,
+           status = excluded.status,
            error = excluded.error,
            sent_at = COALESCE(excluded.sent_at, welcome_emails.sent_at),
            updated_at = excluded.updated_at`,
@@ -470,10 +467,7 @@ export class LeadDatabase {
            phone = excluded.phone,
            clinic = excluded.clinic,
            attempts = CASE WHEN excluded.status = 'failed' THEN welcome_whatsapp.attempts + 1 ELSE welcome_whatsapp.attempts END,
-           status = CASE
-             WHEN excluded.status = 'failed' AND welcome_whatsapp.attempts + 1 >= 5 THEN 'skipped'
-             ELSE excluded.status
-           END,
+           status = excluded.status,
            wamid = COALESCE(excluded.wamid, welcome_whatsapp.wamid),
            error = excluded.error,
            sent_at = COALESCE(excluded.sent_at, welcome_whatsapp.sent_at),
