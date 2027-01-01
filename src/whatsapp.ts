@@ -11,7 +11,7 @@ export interface WhatsAppLead {
 }
 
 export interface WhatsAppAccount {
-  clinic: "suncity" | "mi";
+  clinic?: "suncity" | "mi";
   token: string;
   phoneNumberId: string;
   template: string;
@@ -84,6 +84,17 @@ export function whatsappAccountFromEnv(clinic: "suncity" | "mi"): WhatsAppAccoun
 
 export function whatsappConfigured(): boolean {
   return Boolean(sharedWhatsAppAccount());
+}
+
+function sharedSendAccount(): WhatsAppAccount | null {
+  const shared = sharedWhatsAppAccount();
+  if (!shared) return null;
+  return {
+    token: shared.token,
+    phoneNumberId: shared.phoneNumberId,
+    template: "",
+    language: "en_US",
+  };
 }
 
 function sharedWhatsAppAccount(): { token: string; phoneNumberId: string } | null {
@@ -285,7 +296,7 @@ async function sendTemplateWithRetry(sender: WhatsAppSender, account: WhatsAppAc
 }
 
 export async function sendCustomWhatsApp(options: {
-  clinic: "suncity" | "mi";
+  clinic?: "suncity" | "mi";
   phones: string[];
   text?: string;
   template?: string;
@@ -293,7 +304,7 @@ export async function sendCustomWhatsApp(options: {
   sender?: WhatsAppSender;
   pauseMs?: number;
 }): Promise<{ sent: number; failed: number; skipped: number; results: Array<{ phone: string; ok: boolean; detail: string }> }> {
-  const account = whatsappAccountFromEnv(options.clinic);
+  const account = options.clinic ? whatsappAccountFromEnv(options.clinic) : sharedSendAccount();
   if (!account) throw new Error("No WhatsApp account is set. Add the shared token and phone number id.");
   const sender = options.sender ?? createWhatsAppSender();
   const pauseMs = options.pauseMs ?? 200;
@@ -318,7 +329,7 @@ export async function sendCustomWhatsApp(options: {
         : await sender.sendTemplate(sendAccount, phone);
       sent += 1;
       results.push({ phone: maskPhone(phone), ok: true, detail: wamid });
-      console.log(`WhatsApp message sent (${options.clinic}) to ${maskPhone(phone)}`);
+      console.log(`WhatsApp message sent to ${maskPhone(phone)}`);
     } catch (error) {
       failed += 1;
       const reason = publicError(error, account.token);

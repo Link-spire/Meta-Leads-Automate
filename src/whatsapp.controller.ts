@@ -68,7 +68,6 @@ export class WhatsAppController {
     }
     try {
       const result = await sendCustomWhatsApp({
-        clinic: "suncity",
         phones: parsed.numbers,
         text: parsed.message,
       });

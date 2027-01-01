@@ -198,12 +198,13 @@ describe("whatsapp welcome", () => {
           throw new Error("custom text should not use the welcome template");
         },
         async sendText(account, to, body) {
-          sent.push(`${account.clinic}|${to}|${body}`);
+          sent.push(`${to}|${body}`);
+          assert.equal(account.clinic, undefined);
+          assert.equal(account.phoneNumberId, "111");
           return "wamid.custom";
         },
       };
       const result = await sendCustomWhatsApp({
-        clinic: "mi",
         phones: ["4165550199", "nope", "4165550188"],
         text: "Your appointment is confirmed.",
         sender,
@@ -211,7 +212,7 @@ describe("whatsapp welcome", () => {
       });
       assert.equal(result.sent, 2);
       assert.equal(result.skipped, 1);
-      assert.deepEqual(sent, ["mi|14165550199|Your appointment is confirmed.", "mi|14165550188|Your appointment is confirmed."]);
+      assert.deepEqual(sent, ["14165550199|Your appointment is confirmed.", "14165550188|Your appointment is confirmed."]);
     });
   });
 
