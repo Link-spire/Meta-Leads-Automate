@@ -1,7 +1,15 @@
-import { Controller, Get, Headers, HttpCode, Post, Query, Req, Res } from "@nestjs/common";
+import { Body, Controller, Get, Headers, HttpCode, Post, Query, Req, Res } from "@nestjs/common";
 import type { Request, Response } from "express";
 import { LeadDatabase } from "./db";
-import { validWebhookSignature, verifyWebhookChallenge, webhookStatuses } from "./whatsapp";
+import {
+  apiKeyFromAuthorization,
+  parseCustomWhatsAppRequest,
+  sendCustomWhatsApp,
+  validWebhookSignature,
+  verifyWebhookChallenge,
+  webhookStatuses,
+  whatsappApiKeyMatches,
+} from "./whatsapp";
 
 @Controller("whatsapp")
 export class WhatsAppController {
@@ -35,5 +43,40 @@ export class WhatsAppController {
       console.log(`WhatsApp delivery ${item.status} for ${item.wamid}`);
     }
     return { ok: true };
+  }
+
+  @Post("send")
+  @HttpCode(200)
+  async sendCustom(
+    @Headers("authorization") authorization: string | undefined,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const expected = (process.env.WHATSAPP_API_KEY ?? "").trim();
+    if (!expected) {
+      response.status(503);
+      return { error: "WHATSAPP_API_KEY is not set." };
+    }
+    if (!whatsappApiKeyMatches(apiKeyFromAuthorization(authorization), expected)) {
+      response.status(401);
+      return { error: "Invalid authorization key" };
+    }
+    const parsed = parseCustomWhatsAppRequest(body);
+    if ("error" in parsed) {
+      response.status(400);
+      return parsed;
+    }
+    try {
+      const result = await sendCustomWhatsApp({
+        clinic: "suncity",
+        phones: parsed.numbers,
+        text: parsed.message,
+      });
+      if (result.failed && result.sent === 0) response.status(502);
+      return result;
+    } catch (error) {
+      response.status(502);
+      return { error: error instanceof Error ? error.message : String(error) };
+    }
   }
 }

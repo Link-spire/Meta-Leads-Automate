@@ -337,6 +337,32 @@ export function parsePhoneList(value: string): string[] {
     .filter(Boolean);
 }
 
+export function apiKeyFromAuthorization(header: string | undefined): string {
+  const value = (header ?? "").trim();
+  if (value.toLowerCase().startsWith("bearer ")) return value.slice(7).trim();
+  return value;
+}
+
+export function whatsappApiKeyMatches(provided: string, expected: string): boolean {
+  if (!provided || !expected) return false;
+  const left = Buffer.from(provided);
+  const right = Buffer.from(expected);
+  return left.length === right.length && timingSafeEqual(left, right);
+}
+
+export function parseCustomWhatsAppRequest(body: unknown): { numbers: string[]; message: string } | { error: string } {
+  const payload = body && typeof body === "object" ? (body as { numbers?: unknown; phones?: unknown; message?: unknown }) : {};
+  const rawNumbers = Array.isArray(payload.numbers) ? payload.numbers : Array.isArray(payload.phones) ? payload.phones : null;
+  if (!rawNumbers) return { error: "Send numbers as an array." };
+  const numbers = rawNumbers.map((item) => String(item ?? "").trim()).filter(Boolean);
+  if (!numbers.length) return { error: "Add at least one phone number." };
+  if (numbers.length > 100) return { error: "Send at most 100 phone numbers in one request." };
+  const message = typeof payload.message === "string" ? payload.message.trim() : "";
+  if (!message) return { error: "Add a custom message." };
+  if (message.length > 4096) return { error: "The custom message must be 4096 characters or fewer." };
+  return { numbers, message };
+}
+
 export function verifyWebhookChallenge(query: Record<string, unknown>, verifyToken: string): string | null {
   const mode = String(query["hub.mode"] ?? "");
   const token = String(query["hub.verify_token"] ?? "");

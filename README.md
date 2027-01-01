@@ -66,6 +66,7 @@ Leads that are read twice update the existing row.
 | `GET` | `/health` | Returns `{ "ok": true }`. |
 | `GET` | `/whatsapp/webhook` | Meta webhook verification. Returns `hub.challenge` when `hub.verify_token` matches `WHATSAPP_VERIFY_TOKEN`. |
 | `POST` | `/whatsapp/webhook` | Receives WhatsApp delivery status. Requires `WHATSAPP_APP_SECRET` and a valid `X-Hub-Signature-256` header. |
+| `POST` | `/whatsapp/send` | Sends one custom WhatsApp message to each number in `numbers`. Requires `Authorization: Bearer <WHATSAPP_API_KEY>`. |
 | `GET` | `/` and `/status` | Database and sync status. |
 | `POST` | `/sync` | Runs a sync. When `SYNC_API_KEY` is set, send it in the `X-Api-Key` header. |
 

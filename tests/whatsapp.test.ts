@@ -7,6 +7,8 @@ import { describe, it } from "node:test";
 import { LeadDatabase } from "../src/db";
 import { leadFromApi } from "../src/normalize";
 import {
+  apiKeyFromAuthorization,
+  parseCustomWhatsAppRequest,
   parsePhoneList,
   sendCustomWhatsApp,
   sendPendingWelcomeWhatsApp,
@@ -14,6 +16,7 @@ import {
   validWebhookSignature,
   verifyWebhookChallenge,
   webhookStatuses,
+  whatsappApiKeyMatches,
   WhatsAppSender,
 } from "../src/whatsapp";
 import { clinicForLead, MI_PAGE_ID, SUNCITY_PAGE_ID, whatsappWelcomeText } from "../src/welcome-template";
@@ -295,6 +298,25 @@ describe("whatsapp welcome", () => {
         "mi|mi_facebook_lead_welcome|111|923425552020",
       ]);
     });
+  });
+
+  it("accepts the frontend authorization key and a custom message for several numbers", () => {
+    assert.equal(apiKeyFromAuthorization("Bearer clinic-send-key"), "clinic-send-key");
+    assert.equal(apiKeyFromAuthorization("clinic-send-key"), "clinic-send-key");
+    assert.equal(whatsappApiKeyMatches("clinic-send-key", "clinic-send-key"), true);
+    assert.equal(whatsappApiKeyMatches("wrong-key", "clinic-send-key"), false);
+    assert.equal(whatsappApiKeyMatches("", "clinic-send-key"), false);
+    assert.deepEqual(parseCustomWhatsAppRequest({ numbers: ["+923425552020", "4165550100"], message: " Clinic is open today. " }), {
+      numbers: ["+923425552020", "4165550100"],
+      message: "Clinic is open today.",
+    });
+    assert.deepEqual(parseCustomWhatsAppRequest({ phones: ["4165550100"], message: "Hello" }), {
+      numbers: ["4165550100"],
+      message: "Hello",
+    });
+    assert.deepEqual(parseCustomWhatsAppRequest({ message: "Hello" }), { error: "Send numbers as an array." });
+    assert.deepEqual(parseCustomWhatsAppRequest({ numbers: [], message: "Hello" }), { error: "Add at least one phone number." });
+    assert.deepEqual(parseCustomWhatsAppRequest({ numbers: ["4165550100"], message: "  " }), { error: "Add a custom message." });
   });
 
   it("accepts the Meta verify token and rejects a bad webhook signature", () => {
